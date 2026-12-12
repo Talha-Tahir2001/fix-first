@@ -10,7 +10,7 @@ const TABS = [
   { href: '/ask', label: 'Ask' },
 ]
 
-export function AnalysisNav({ id, ready }: { id: string; ready: boolean }) {
+export function AnalysisNav({ id }: { id: string }) {
   const pathname = usePathname()
   const base = `/analysis/${id}`
 
@@ -22,14 +22,13 @@ export function AnalysisNav({ id, ready }: { id: string; ready: boolean }) {
         return (
           <Link
             key={tab.href}
-            href={ready ? href : `${base}`}
+            href={href}
             aria-current={active ? 'page' : undefined}
             className={[
               'border-b-2 px-3 py-2 text-xs font-medium whitespace-nowrap transition-colors',
               active
                 ? 'border-primary text-foreground'
                 : 'border-transparent text-muted-foreground hover:border-border hover:text-foreground',
-              ready ? '' : 'pointer-events-none opacity-40',
             ].join(' ')}
           >
             {tab.label}
