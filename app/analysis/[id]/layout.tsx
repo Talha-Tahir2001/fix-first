@@ -4,6 +4,7 @@ import { IconAlertTriangle, IconMapPin } from '@tabler/icons-react'
 
 import { AnalysisNav } from '@/components/analysis-nav'
 import { AnalysisStatus } from '@/components/analysis-status'
+import { ThemeToggle } from '@/components/theme-toggle'
 import { Badge } from '@/components/ui/badge'
 import { getAnalysisHeader } from '@/lib/data'
 
@@ -42,6 +43,7 @@ export default async function AnalysisLayout({
                 initialStatus={analysis.status}
                 analyzedAt={analysis.finishedAt ?? analysis.startedAt}
               />
+              <ThemeToggle />
             </div>
           </div>
 

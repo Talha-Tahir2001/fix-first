@@ -149,3 +149,49 @@
     @apply font-sans;
     }
 }
+
+@layer utilities {
+  .lift {
+    transition:
+      transform 150ms ease,
+      border-color 150ms ease,
+      box-shadow 150ms ease;
+  }
+  .lift:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 2px 8px rgb(0 0 0 / 0.06);
+  }
+  .link-draw {
+    position: relative;
+  }
+  .link-draw::after {
+    content: "";
+    position: absolute;
+    right: 0;
+    bottom: -3px;
+    left: 0;
+    height: 1px;
+    background: currentColor;
+    transform: scaleX(0);
+    transform-origin: left;
+    transition: transform 150ms ease;
+  }
+  .link-draw:hover::after {
+    transform: scaleX(1);
+  }
+  .press:active {
+    transform: translateY(1px);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .lift:hover {
+      transform: none;
+      box-shadow: none;
+    }
+    .link-draw::after {
+      transition: none;
+    }
+    .press:active {
+      transform: none;
+    }
+  }
+}
