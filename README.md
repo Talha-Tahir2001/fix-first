@@ -302,7 +302,7 @@ flowchart TB
 | Data | Postgres (Neon) + Drizzle ORM |
 | Validation | Zod (API input and LLM output) |
 | LLM | Vercel AI SDK, OpenAI-compatible provider |
-| Web data | Olostep REST API via a typed `fetch` wrapper |
+| Web data | Olostep Node SDK (`olostep`) via a typed server-only wrapper + 24h page cache |
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the full design and [SRS.md](SRS.md) for requirements.
 
