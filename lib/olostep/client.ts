@@ -1,6 +1,6 @@
 import 'server-only'
+import Olostep, { Format } from 'olostep'
 
-const BASE_URL = process.env.OLOSTEP_BASE_URL ?? 'https://api.olostep.com/v1'
 const TIMEOUT_MS = 60_000
 
 export class OlostepError extends Error {
@@ -14,11 +14,9 @@ export class OlostepError extends Error {
   }
 }
 
-interface OlostepEnvelope {
-  error?: { type?: string; code?: string; message?: string }
-}
+let client: Olostep | null = null
 
-async function request<T>(path: string, body: unknown, attempt = 0): Promise<T> {
+function getClient(): Olostep {
   const apiKey = process.env.OLOSTEP_API_KEY
   if (!apiKey) {
     throw new OlostepError(
@@ -27,52 +25,47 @@ async function request<T>(path: string, body: unknown, attempt = 0): Promise<T> 
       500,
     )
   }
+  client ??= new Olostep({
+    apiKey,
+    timeoutMs: TIMEOUT_MS,
+    retry: { maxRetries: 1, initialDelayMs: 800 },
+    logger: {
+      debug: () => {},
+      info: () => {},
+      warn: (...args: unknown[]) => console.warn(...args),
+      error: (...args: unknown[]) => console.error(...args),
+    },
+  })
+  return client
+}
 
+/** Run one Olostep call with structured logging and a uniform error type. */
+async function run<T>(operation: string, fn: (c: Olostep) => Promise<T>): Promise<T> {
   const started = Date.now()
-  let res: Response
   try {
-    res = await fetch(`${BASE_URL}${path}`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-    })
-  } catch (err) {
-    if (attempt === 0) return request<T>(path, body, 1)
-    throw new OlostepError(
-      err instanceof Error && err.name === 'TimeoutError'
-        ? 'Olostep request timed out.'
-        : 'Could not reach Olostep.',
-      'network_error',
-      502,
+    const result = await fn(getClient())
+    console.info(
+      JSON.stringify({ source: 'olostep', operation, ok: true, ms: Date.now() - started }),
     )
+    return result
+  } catch (err) {
+    if (err instanceof OlostepError) throw err
+    const message = err instanceof Error ? err.message : 'Olostep request failed.'
+    const status =
+      (err as { status?: number; statusCode?: number }).status ??
+      (err as { statusCode?: number }).statusCode ??
+      502
+    console.info(
+      JSON.stringify({
+        source: 'olostep',
+        operation,
+        ok: false,
+        ms: Date.now() - started,
+        error: message,
+      }),
+    )
+    throw new OlostepError(message, 'olostep_error', status)
   }
-
-  const ms = Date.now() - started
-  console.info(JSON.stringify({ source: 'olostep', path, status: res.status, ms }))
-
-  if ((res.status === 429 || res.status >= 500) && attempt === 0) {
-    await new Promise((r) => setTimeout(r, 800))
-    return request<T>(path, body, 1)
-  }
-
-  if (!res.ok) {
-    let message = `Olostep request failed (${res.status}).`
-    let code = 'olostep_error'
-    try {
-      const data = (await res.json()) as OlostepEnvelope
-      message = data.error?.message ?? message
-      code = data.error?.code ?? code
-    } catch {
-      /* keep default */
-    }
-    throw new OlostepError(message, code, res.status)
-  }
-
-  return (await res.json()) as T
 }
 
 export interface SearchLink {
@@ -85,19 +78,21 @@ export async function olostepSearch(input: {
   query: string
   limit?: number
 }): Promise<SearchLink[]> {
-  const data = await request<{ result?: { links?: SearchLink[] } }>('/searches', {
-    query: input.query,
-    limit: input.limit ?? 10,
-  })
-  return data.result?.links ?? []
+  const result = await run('search', (c) =>
+    c.searches.create({ query: input.query, limit: input.limit ?? 10 }),
+  )
+  return (result.links ?? []).map((link) => ({
+    url: link.url,
+    title: link.title,
+    description: link.description,
+  }))
 }
 
 export async function olostepMap(input: { url: string; topN?: number }): Promise<string[]> {
-  const data = await request<{ urls?: string[] }>('/maps', {
-    url: input.url,
-    top_n: input.topN ?? 200,
-  })
-  return data.urls ?? []
+  const map = await run('map', (c) => c.maps.create({ url: input.url, topN: input.topN ?? 200 }))
+  const urls: string[] = []
+  for await (const url of map.urls()) urls.push(url)
+  return urls
 }
 
 export async function olostepScrape(input: { url: string }): Promise<{
@@ -105,25 +100,18 @@ export async function olostepScrape(input: { url: string }): Promise<{
   title?: string
   finalUrl: string
 }> {
-  const data = await request<{
-    url_to_scrape?: string
-    result?: {
-      markdown_content?: string | null
-      page_metadata?: { title?: string; status_code?: number }
-    }
-  }>('/scrapes', {
-    url_to_scrape: input.url,
-    formats: ['markdown'],
-  })
-
-  const markdown = data.result?.markdown_content ?? ''
+  const result = await run('scrape', (c) =>
+    c.scrapes.create({ url: input.url, formats: [Format.MARKDOWN] }),
+  )
+  const markdown = result.markdown_content ?? ''
   if (!markdown.trim()) {
     throw new OlostepError('The page returned no readable content.', 'empty_content', 502)
   }
+  const metadata = result.page_metadata as { title?: string } | null | undefined
   return {
     markdown,
-    title: data.result?.page_metadata?.title,
-    finalUrl: data.url_to_scrape ?? input.url,
+    title: metadata?.title,
+    finalUrl: result.url_to_scrape ?? input.url,
   }
 }
 
@@ -131,9 +119,11 @@ export async function olostepCreateMonitor(input: {
   query: string
   frequency?: string
 }): Promise<{ id: string; status: string }> {
-  const data = await request<{ id: string; status: string }>('/monitors', {
-    query: input.query,
-    frequency: input.frequency ?? 'every day at 9am',
-  })
-  return { id: data.id, status: data.status ?? 'provisioning' }
+  const monitor = await run('monitor', (c) =>
+    c.monitors.create({
+      query: input.query,
+      frequency: input.frequency ?? 'every day at 9am',
+    }),
+  )
+  return { id: monitor.id, status: monitor.status ?? 'provisioning' }
 }

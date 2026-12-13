@@ -57,6 +57,7 @@ export function sourceTypeFromUrl(url: string): string {
 function rankLinks(links: { url: string; title?: string; description?: string }[]): {
   url: string
   title?: string
+  description?: string
 }[] {
   const seen = new Set<string>()
   const scored = links
@@ -75,7 +76,7 @@ function rankLinks(links: { url: string; title?: string; description?: string }[
       return { ...l, score }
     })
     .sort((a, b) => b.score - a.score)
-  return scored.map(({ url, title }) => ({ url, title }))
+  return scored.map(({ url, title, description }) => ({ url, title, description }))
 }
 
 export function planQueries(input: AnalysisInput): string[] {
@@ -145,7 +146,7 @@ export async function runAnalysis(analysisId: string): Promise<void> {
     /* --------------------------- discover ----------------------------- */
     await setAnalysisStatus(analysisId, 'discovering')
     const seen = new Set<string>()
-    const candidates: { url: string; title?: string }[] = []
+    const candidates: { url: string; title?: string; description?: string }[] = []
 
     for (const url of input.sourceUrls ?? []) {
       if (!seen.has(url)) {
@@ -224,6 +225,10 @@ export async function runAnalysis(analysisId: string): Promise<void> {
       }
 
       const host = safeHost(candidate.url)
+      const isReddit = /(^|\.)reddit\.com$/i.test(host)
+      const snippet = [candidate.title, candidate.description].filter(Boolean).join(' - ')
+      if (isReddit && !snippet) continue
+
       const sourceId = newId('src')
       sourceIdByUrl.set(candidate.url, sourceId)
       await db.insert(sources).values({
@@ -235,33 +240,73 @@ export async function runAnalysis(analysisId: string): Promise<void> {
         status: 'discovered',
       })
 
-      scrapesUsed++
-      await emitEvent(analysisId, 'fetch', 'running', `Fetching ${host}`, {
-        url: candidate.url,
-        page: scrapesUsed,
-        of: Math.min(candidates.length, BUDGET.scrapes),
-      })
+      let markdown: string
+      let pageTitle = candidate.title
+      let sourceLabel = host
+
+      if (isReddit) {
+        // Reddit blocks automated reads (403), so use the search result snippet
+        // instead of spending a scrape on a page we cannot fetch.
+        markdown = [
+          `# ${candidate.title ?? host}`,
+          '',
+          'Search result snippet - the full Reddit page blocks scraping:',
+          '',
+          candidate.description ?? '',
+        ].join('\n')
+        sourceLabel = `${host} snippet`
+        await emitEvent(
+          analysisId,
+          'fetch',
+          'done',
+          `Reading the search snippet for ${host} (Reddit blocks scraping)`,
+          { url: candidate.url },
+        )
+      } else {
+        scrapesUsed++
+        await emitEvent(analysisId, 'fetch', 'running', `Fetching ${host}`, {
+          url: candidate.url,
+          page: scrapesUsed,
+          of: Math.min(candidates.length, BUDGET.scrapes),
+        })
+        try {
+          const page = await scrapeWithCache(candidate.url)
+          markdown = page.markdown
+          pageTitle = page.title ?? candidate.title
+        } catch (err) {
+          await db
+            .update(sources)
+            .set({ status: 'failed', error: errorMessage(err).slice(0, 500) })
+            .where(eq(sources.id, sourceId))
+          await emitEvent(
+            analysisId,
+            'fetch',
+            'failed',
+            `Could not read ${host}: ${errorMessage(err)}`,
+          )
+          continue
+        }
+      }
 
       try {
-        const page = await scrapeWithCache(candidate.url)
         const result = await extractReviewsFromPage({
           businessName: input.businessName,
           city: input.city,
           sourceUrl: candidate.url,
-          markdown: page.markdown,
+          markdown,
         })
         for (const review of result.reviews) extracted.push({ ...review, sourceId })
 
         await db
           .update(sources)
-          .set({ status: 'fetched', title: page.title ?? candidate.title, reviewCount: result.reviews.length })
+          .set({ status: 'fetched', title: pageTitle, reviewCount: result.reviews.length })
           .where(eq(sources.id, sourceId))
 
         await emitEvent(
           analysisId,
           'extract',
           'done',
-          `Extracted ${result.reviews.length} reviews from ${host}`,
+          `Extracted ${result.reviews.length} reviews from ${sourceLabel}`,
           { url: candidate.url, reviews: result.reviews.length, total: extracted.length },
         )
       } catch (err) {
@@ -269,7 +314,12 @@ export async function runAnalysis(analysisId: string): Promise<void> {
           .update(sources)
           .set({ status: 'failed', error: errorMessage(err).slice(0, 500) })
           .where(eq(sources.id, sourceId))
-        await emitEvent(analysisId, 'fetch', 'failed', `Could not read ${host}: ${errorMessage(err)}`)
+        await emitEvent(
+          analysisId,
+          'extract',
+          'failed',
+          `Could not extract reviews from ${sourceLabel}: ${errorMessage(err)}`,
+        )
       }
     }
 
