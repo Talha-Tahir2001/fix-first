@@ -11,14 +11,25 @@ import {
   reviews,
   sources,
 } from '@/db/schema'
+import { reconcileStaleAnalysis } from '@/lib/agent/reconcile'
 
 export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
 
-  const analysis = (await db.select().from(analyses).where(eq(analyses.id, id)).limit(1))[0]
-  if (!analysis) {
+  const analysisRow = (await db.select().from(analyses).where(eq(analyses.id, id)).limit(1))[0]
+  if (!analysisRow) {
     return Response.json({ error: 'Analysis not found.' }, { status: 404 })
   }
+
+  const reconciled = await reconcileStaleAnalysis(analysisRow)
+  const analysis = reconciled.changed
+    ? {
+        ...analysisRow,
+        status: reconciled.status,
+        partial: reconciled.partial,
+        errorMessage: reconciled.errorMessage,
+      }
+    : analysisRow
 
   const [business, sourceRows, reviewRows, issueRows, recRows, replyRows, chatRows, evidenceRows] =
     await Promise.all([

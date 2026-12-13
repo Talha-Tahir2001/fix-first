@@ -13,14 +13,26 @@ import {
   reviews,
   sources,
 } from '@/db/schema'
+import { reconcileStaleAnalysis } from '@/lib/agent/reconcile'
 
 export async function getAnalysisHeader(id: string) {
   const analysis = (await db.select().from(analyses).where(eq(analyses.id, id)).limit(1))[0]
   if (!analysis) return null
+
+  const reconciled = await reconcileStaleAnalysis(analysis)
+  const finalAnalysis = reconciled.changed
+    ? {
+        ...analysis,
+        status: reconciled.status,
+        partial: reconciled.partial,
+        errorMessage: reconciled.errorMessage,
+      }
+    : analysis
+
   const business = (
     await db.select().from(businesses).where(eq(businesses.id, analysis.businessId)).limit(1)
   )[0]
-  return { analysis, business: business ?? null }
+  return { analysis: finalAnalysis, business: business ?? null }
 }
 
 export async function getIssues(analysisId: string) {

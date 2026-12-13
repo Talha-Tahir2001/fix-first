@@ -1,6 +1,7 @@
 import { eq } from 'drizzle-orm'
 import db from '@/db'
 import { analyses, analysisEvents } from '@/db/schema'
+import { reconcileStaleAnalysis } from '@/lib/agent/reconcile'
 
 export const maxDuration = 300
 
@@ -36,11 +37,32 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
 
           const current = (
             await db
-              .select({ status: analyses.status, partial: analyses.partial, error: analyses.errorMessage })
+              .select({
+                status: analyses.status,
+                partial: analyses.partial,
+                error: analyses.errorMessage,
+                startedAt: analyses.startedAt,
+              })
               .from(analyses)
               .where(eq(analyses.id, id))
               .limit(1)
           )[0]
+
+          if (current && current.status !== 'ready' && current.status !== 'failed') {
+            const reconciled = await reconcileStaleAnalysis({
+              id,
+              status: current.status,
+              startedAt: current.startedAt,
+            })
+            if (reconciled.changed) {
+              send('end', {
+                status: reconciled.status,
+                partial: reconciled.partial,
+                error: reconciled.errorMessage,
+              })
+              break
+            }
+          }
 
           if (current && (current.status === 'ready' || current.status === 'failed')) {
             send('end', {

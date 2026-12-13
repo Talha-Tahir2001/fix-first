@@ -3,10 +3,13 @@ import { generateObject } from 'ai'
 import { z } from 'zod'
 import { getModel, schemaHint } from '@/lib/ai'
 
+const LLM_TIMEOUT_MS = Number(process.env.LLM_TIMEOUT_MS ?? 90_000)
+
 /**
  * Structured generation for OpenAI-compatible providers.
  * - Appends the JSON schema to the prompt (providers only enforce valid JSON).
  * - Retries once with a repair prompt when the output fails Zod validation.
+ * - Aborts a hung request instead of blocking the pipeline forever.
  */
 export async function generateStructured<T extends z.ZodType>(input: {
   schema: T
@@ -21,6 +24,7 @@ export async function generateStructured<T extends z.ZodType>(input: {
       schema: input.schema,
       temperature: input.temperature ?? 0.2,
       prompt: basePrompt,
+      abortSignal: AbortSignal.timeout(LLM_TIMEOUT_MS),
     })
     return object as z.infer<T>
   } catch (err) {
@@ -38,6 +42,7 @@ Previous answer:
 ${text.slice(0, 6000)}
 
 Return a corrected JSON value that conforms to the schema. Do not return the schema itself.`,
+      abortSignal: AbortSignal.timeout(LLM_TIMEOUT_MS),
     })
     return object as z.infer<T>
   }

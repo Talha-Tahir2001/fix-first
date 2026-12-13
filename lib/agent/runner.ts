@@ -466,7 +466,23 @@ export async function runAnalysis(analysisId: string): Promise<void> {
 
       /* --------------------------- replies -------------------------- */
       let replied = 0
-      for (const issue of issueRows.slice(0, 6)) {
+      const replyIssues = issueRows.slice(0, 6)
+      for (const [index, issue] of replyIssues.entries()) {
+        if (Date.now() > deadline) {
+          await emitEvent(
+            analysisId,
+            'replies',
+            'failed',
+            'Stopped drafting replies at the analysis time limit',
+          )
+          break
+        }
+        await emitEvent(
+          analysisId,
+          'replies',
+          'running',
+          `Drafting replies for “${issue.label}” (${index + 1}/${replyIssues.length})`,
+        )
         try {
           const evidence = await db
             .select()
