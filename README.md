@@ -24,7 +24,7 @@ and every past run is listed at `/analyses`.
 
 ## Demo
 
-- **Live app:** _[add Vercel URL]_
+- **Live app:** [Fix First](https://fix-first-gamma.vercel.app/)
 - **Video:** _[add X/LinkedIn link]_
 - **Try it:** open the app and click **Try the demo** (cached analysis, no Olostep credits used).
 
