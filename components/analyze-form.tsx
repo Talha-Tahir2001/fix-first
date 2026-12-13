@@ -158,8 +158,7 @@ export function AnalyzeForm() {
         </a>
       </div>
       <p className="text-[11px] leading-relaxed text-muted-foreground">
-        One analysis uses at most 2 searches, 1 site map, and 8 page reads. Pages are cached for
-        24 hours.
+        At most 2 searches, 1 site map, 8 page reads. Pages cache for 24 hours.
       </p>
     </form>
   )

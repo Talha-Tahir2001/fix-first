@@ -54,7 +54,7 @@ export function AnalysisCard({
   return (
     <Link
       href={href}
-      className="group flex min-h-36 flex-col border border-border bg-card p-4 transition-colors hover:border-primary/50"
+      className="group flex min-h-36 flex-col border border-border bg-card p-4 hover:border-primary/50 lift"
     >
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">

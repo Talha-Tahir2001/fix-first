@@ -27,7 +27,7 @@ export function IssueCard({
   return (
     <Link
       href={href}
-      className="group block border border-border bg-card p-4 transition-colors hover:border-primary/50"
+      className="group block border border-border bg-card p-4 hover:border-primary/50 lift"
     >
       <div className="flex items-start gap-3">
         <ImpactChip impact={issue.impact} />
